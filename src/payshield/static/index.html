@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PayShield Graph — Risk Investigator</title>
+<style>
+  :root {
+    --bg: #0c0f14;
+    --panel: #131822;
+    --panel-2: #19202e;
+    --border: #252f42;
+    --text: #e6ebf5;
+    --muted: #8e9bb3;
+    --accent: #4c8dff;
+    --ok: #29b36f;
+    --warn: #e5a00d;
+    --hold: #e8772e;
+    --bad: #e34c5d;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 22px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; }
+  .brand-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+  .stats { display: flex; gap: 18px; color: var(--muted); font-size: 12px; }
+  .layout {
+    display: grid;
+    grid-template-columns: 360px 1fr;
+    gap: 16px;
+    padding: 16px 22px;
+    max-width: 1480px;
+    margin: 0 auto;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .card-head {
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-weight: 600;
+    font-size: 13px;
+  }
+  .card-body { padding: 14px; }
+  select, button {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .tx-list { max-height: calc(100vh - 200px); overflow-y: auto; }
+  .tx-row {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .tx-row:hover, .tx-row.active { background: var(--panel-2); }
+  .tx-meta { font-size: 11px; color: var(--muted); }
+  .pill {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 99px;
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+  }
+  .pill.APPROVE { color: var(--ok); border-color: rgba(41,179,111,.4); }
+  .pill.STEP_UP_VERIFY { color: var(--warn); border-color: rgba(229,160,13,.4); }
+  .pill.HOLD_REVIEW { color: var(--hold); border-color: rgba(232,119,46,.4); }
+  .pill.BLOCK { color: var(--bad); border-color: rgba(227,76,93,.4); }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .stack { display: flex; flex-direction: column; gap: 14px; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 12px; }
+  .kpi { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+  .kpi-label { font-size: 11px; color: var(--muted); }
+  .kpi-val { font-size: 18px; font-weight: 650; margin-top: 2px; }
+  .summary-box {
+    background: var(--panel-2);
+    border-left: 3px solid var(--accent);
+    padding: 10px 12px;
+    border-radius: 6px;
+    margin-bottom: 12px;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+  th { color: var(--muted); font-weight: 500; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .trace-item { padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
+  .trace-item:last-child { border-bottom: none; }
+  .cite { background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; font-size: 12px; }
+  svg.graph { width: 100%; height: 280px; background: #0e131c; border-radius: 8px; border: 1px solid var(--border); }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; font-size: 11px; color: var(--muted); }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+  .bar-wrap { background: var(--panel-2); height: 7px; border-radius: 4px; overflow: hidden; margin-top: 4px; }
+  .bar { height: 100%; background: var(--accent); }
+  .tabs { display: flex; gap: 6px; }
+  .tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  label.toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; }
+  @media (max-width: 980px) {
+    .layout { grid-template-columns: 1fr; }
+    .grid-2 { grid-template-columns: 1fr; }
+    .kpis { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="brand-dot"></span>PayShield Graph</div>
+  <div class="stats" id="health-stats">Loading runtime…</div>
+  <div class="tabs">
+    <button class="tab active" id="tab-inv" onclick="showTab('inv')">Investigator</button>
+    <button class="tab" id="tab-bench" onclick="showTab('bench')">Benchmarks</button>
+  </div>
+</header>
+
+<div id="view-inv" class="layout">
+  <div class="card">
+    <div class="card-head">
+      <span>Test Transactions</span>
+      <select id="scenario-filter" onchange="loadTransactions()">
+        <option value="all">All (highest risk)</option>
+        <option value="mule_collusion">Mule collusion</option>
+        <option value="card_testing">Card testing</option>
+        <option value="account_takeover">Account takeover</option>
+        <option value="dispute_abuse">Dispute abuse</option>
+        <option value="honest_new_in_freelancer">Honest new IN seller</option>
+        <option value="compliance_incomplete_kyc">Incomplete KYC</option>
+        <option value="legit_normal">Legit normal</option>
+      </select>
+    </div>
+    <div class="tx-list" id="tx-list"></div>
+  </div>
+
+  <div class="stack">
+    <div class="card">
+      <div class="card-head">
+        <span id="inv-title">Select a transaction</span>
+        <div style="display:flex;align-items:center;gap:12px;">
+          <label class="toggle"><input type="checkbox" id="shadow-mode" /> Shadow mode</label>
+          <button class="primary" onclick="runSelected()">Run Investigation</button>
+        </div>
+      </div>
+      <div class="card-body" id="inv-body">
+        <div style="color:var(--muted);">Pick a payment from the left queue to inspect SQL reason codes, k-hop graph links, safety checks, and policy citations.</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head"><span>2-Hop Entity Subgraph</span><span id="graph-meta" class="tx-meta"></span></div>
+        <div class="card-body">
+          <svg class="graph" id="graph-svg" viewBox="0 0 540 280"></svg>
+          <div class="legend">
+            <span><i class="dot" style="background:#4c8dff"></i>Seller</span>
+            <span><i class="dot" style="background:#29b36f"></i>Buyer</span>
+            <span><i class="dot" style="background:#e8772e"></i>Device</span>
+            <span><i class="dot" style="background:#a78bfa"></i>IP</span>
+            <span><i class="dot" style="background:#e5a00d"></i>Card</span>
+            <span><i class="dot" style="background:#e34c5d"></i>Flagged (VPN/Emulator)</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><span>Agent Tool Trace & Policy Citations</span></div>
+        <div class="card-body" id="trace-body" style="color:var(--muted);">Run an investigation to inspect tool calls and retrieved policy clauses.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="view-bench" style="display:none;max-width:1280px;margin:16px auto;padding:0 22px;" class="stack">
+  <div class="card">
+    <div class="card-head"><span>Model Ablations (Chronological Test Split)</span><span id="bench-meta" class="tx-meta"></span></div>
+    <div class="card-body" id="bench-ablation"></div>
+  </div>
+  <div class="grid-2" style="margin-top:14px;">
+    <div class="card">
+      <div class="card-head"><span>Recall by Fraud Scenario</span></div>
+      <div class="card-body" id="bench-scenarios"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><span>Fairness, Safety & Latency</span></div>
+      <div class="card-body" id="bench-fairness"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const TYPE_COLOR = {
+  seller: '#4c8dff',
+  buyer: '#29b36f',
+  device: '#e8772e',
+  ip: '#a78bfa',
+  card: '#e5a00d',
+};
+let selectedTx = null;
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function showTab(tab) {
+  document.getElementById('view-inv').style.display = tab === 'inv' ? 'grid' : 'none';
+  document.getElementById('view-bench').style.display = tab === 'bench' ? 'block' : 'none';
+  document.getElementById('tab-inv').classList.toggle('active', tab === 'inv');
+  document.getElementById('tab-bench').classList.toggle('active', tab === 'bench');
+  if (tab === 'bench') loadBenchmarks();
+}
+
+async function loadHealth() {
+  const res = await fetch('/api/health');
+  const d = await res.json();
+  document.getElementById('health-stats').textContent =
+    `${d.transactions.toLocaleString()} txns · ${d.graph_nodes.toLocaleString()} nodes · ${d.graph_edges.toLocaleString()} edges · PyTorch ${d.gnn_device}`;
+}
+
+async function loadTransactions() {
+  const scenario = document.getElementById('scenario-filter').value;
+  const res = await fetch(`/api/transactions?scenario=${encodeURIComponent(scenario)}&limit=50`);
+  const d = await res.json();
+  const list = document.getElementById('tx-list');
+  list.innerHTML = d.transactions.map(t => `
+    <div class="tx-row ${selectedTx === t.tx_id ? 'active' : ''}" onclick="selectTx('${t.tx_id}')">
+      <div>
+        <div class="mono" style="font-weight:600;font-size:12px;">${esc(t.tx_id)} · $${t.amount_usd.toFixed(0)}</div>
+        <div class="tx-meta">${esc(t.seller_id)} (${esc(t.seller_country)}) · ${esc(t.scenario)}</div>
+      </div>
+      <div style="text-align:right;">
+        <div class="mono" style="font-weight:600;color:${t.risk_score>=0.6?'var(--bad)':t.risk_score>=0.38?'var(--warn)':'var(--ok)'}">${(t.risk_score*100).toFixed(0)}%</div>
+        <div class="tx-meta">${t.is_fraud ? 'fraud' : 'legit'}</div>
+      </div>
+    </div>
+  `).join('');
+  if (!selectedTx && d.transactions.length > 0) {
+    selectTx(d.transactions[0].tx_id);
+  }
+}
+
+async function selectTx(txId) {
+  selectedTx = txId;
+  document.querySelectorAll('.tx-row').forEach(el => el.classList.toggle('active', el.textContent.includes(txId)));
+  await runSelected();
+}
+
+async function runSelected() {
+  if (!selectedTx) return;
+  const shadow = document.getElementById('shadow-mode').checked;
+  const res = await fetch(`/api/investigate/${encodeURIComponent(selectedTx)}?shadow=${shadow}&force_slow_path=true`, { method: 'POST' });
+  const d = await res.json();
+  document.getElementById('inv-title').innerHTML =
+    `<span class="mono">${esc(d.tx_id)}</span> <span class="pill ${esc(d.decision)}">${esc(d.decision)}</span> <span class="tx-meta">${esc(d.mode)} · truth: ${esc(d.ground_truth.scenario)}</span>`;
+
+  const reasonsHtml = (d.reason_codes || []).map(r => `
+    <tr><td>${esc(r.label)}</td><td class="mono">${esc(r.value)}</td><td class="mono">+${esc(r.impact)}</td></tr>
+  `).join('') || '<tr><td colspan="3" style="color:var(--muted);">No elevated risk drivers.</td></tr>';
+
+  document.getElementById('inv-body').innerHTML = `
+    <div class="kpis">
+      <div class="kpi"><div class="kpi-label">Ensemble Risk</div><div class="kpi-val">${(d.fast_risk_score*100).toFixed(1)}%</div></div>
+      <div class="kpi"><div class="kpi-label">PyTorch GraphSAGE</div><div class="kpi-val">${(d.gnn_score*100).toFixed(1)}%</div></div>
+      <div class="kpi"><div class="kpi-label">Tabular HGB</div><div class="kpi-val">${(d.tabular_score*100).toFixed(1)}%</div></div>
+      <div class="kpi"><div class="kpi-label">Fast / Slow Latency</div><div class="kpi-val">${d.fast_path_ms.toFixed(1)} / ${d.slow_path_ms.toFixed(1)} ms</div></div>
+    </div>
+    <div class="summary-box">
+      <div style="font-weight:600;margin-bottom:4px;">Decision Memo <span class="tx-meta">(${esc(d.llm_provider)})</span></div>
+      <div>${esc(d.summary)}</div>
+      ${d.safety.injection_detected ? '<div style="color:var(--bad);font-size:12px;margin-top:6px;">Prompt-injection payload detected and neutralized before synthesis.</div>' : ''}
+      ${d.safety.pii_redactions > 0 ? `<div style="color:var(--warn);font-size:12px;margin-top:4px;">Redacted ${d.safety.pii_redactions} PII item(s): ${esc((d.safety.pii_types || []).join(', '))}</div>` : ''}
+    </div>
+    <table>
+      <thead><tr><th>Reason Code</th><th>Value</th><th>Impact</th></tr></thead>
+      <tbody>${reasonsHtml}</tbody>
+    </table>
+  `;
+
+  drawGraph(d.graph_evidence);
+  document.getElementById('graph-meta').textContent =
+    `${d.graph_evidence.node_count} nodes · ${d.graph_evidence.edge_count} edges · shared dev sellers=${(d.graph_evidence.shared_device_sellers||[]).length}`;
+
+  const cites = (d.citations || []).map(c => `
+    <div class="cite">
+      <div><strong>${esc(c.policy_id)}</strong> · ${esc(c.source_file)} <span class="tx-meta">(score ${c.score})</span></div>
+      <div class="tx-meta" style="margin-top:3px;">${esc(c.excerpt)}</div>
+    </div>
+  `).join('');
+  const trace = (d.tool_trace || []).map(t => `
+    <div class="trace-item">
+      <strong class="mono">${esc(t.agent)}</strong> → <span class="mono">${esc(t.tool)}</span>
+      <span class="tx-meta">(${t.latency_ms} ms · ${esc(t.status)})</span>
+      <div class="tx-meta">${esc(t.summary)}</div>
+    </div>
+  `).join('');
+  document.getElementById('trace-body').innerHTML = cites + '<div style="margin-top:10px;">' + trace + '</div>';
+}
+
+function drawGraph(g) {
+  const svg = document.getElementById('graph-svg');
+  const nodes = g.nodes || [];
+  const edges = g.edges || [];
+  if (!nodes.length) { svg.innerHTML = ''; return; }
+  const W = 540, H = 280, cx = W / 2, cy = H / 2;
+  const pos = {};
+  const seeds = nodes.filter(n => n.is_seed);
+  const others = nodes.filter(n => !n.is_seed);
+
+  seeds.forEach((n, i) => {
+    const ang = (2 * Math.PI * i) / Math.max(1, seeds.length) - Math.PI / 2;
+    pos[n.id] = { x: cx + Math.cos(ang) * 58, y: cy + Math.sin(ang) * 48 };
+  });
+  others.forEach((n, i) => {
+    const ang = (2 * Math.PI * i) / Math.max(1, others.length);
+    pos[n.id] = { x: cx + Math.cos(ang) * 195, y: cy + Math.sin(ang) * 105 };
+  });
+
+  const edgeSvg = edges.map(e => {
+    const a = pos[e.source], b = pos[e.target];
+    if (!a || !b) return '';
+    const stroke = e.confirmed_cb > 0 ? '#e34c5d' : '#33415a';
+    return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${stroke}" stroke-width="${Math.min(3, 1 + e.weight*0.2)}" stroke-opacity="0.7" />`;
+  }).join('');
+
+  const nodeSvg = nodes.map(n => {
+    const p = pos[n.id];
+    const fill = n.suspicious ? '#e34c5d' : (TYPE_COLOR[n.type] || '#8e9bb3');
+    const r = n.is_seed ? 11 : 7;
+    return `<circle cx="${p.x}" cy="${p.y}" r="${r}" fill="${fill}" stroke="#0c0f14" stroke-width="2" />
+            <text x="${p.x}" y="${p.y + r + 11}" text-anchor="middle" fill="#cbd5e1" font-size="9" font-family="ui-monospace,monospace">${esc(n.label)}</text>`;
+  }).join('');
+
+  svg.innerHTML = edgeSvg + nodeSvg;
+}
+
+async function loadBenchmarks() {
+  const res = await fetch('/api/benchmarks');
+  const b = await res.json();
+  document.getElementById('bench-meta').textContent =
+    `${b.dataset.test_rows} test txns (${(b.dataset.test_fraud_rate*100).toFixed(1)}% fraud) · ${b.dataset.delayed_labels_withheld} delayed labels withheld`;
+
+  document.getElementById('bench-ablation').innerHTML = `
+    <table>
+      <thead><tr><th>Model</th><th>PR-AUC</th><th>ROC-AUC</th><th>Recall@5%FPR</th><th>F1</th><th>Fraud $ Caught</th><th>Expected Cost</th></tr></thead>
+      <tbody>
+        ${b.ablations.map(r => `
+          <tr>
+            <td class="mono">${esc(r.model)}</td>
+            <td class="mono">${r.pr_auc.toFixed(4)}</td>
+            <td class="mono">${r.roc_auc.toFixed(4)}</td>
+            <td class="mono">${r.recall_at_5pct_fpr.toFixed(4)}</td>
+            <td class="mono">${r.f1.toFixed(4)}</td>
+            <td class="mono">${r.fraud_dollars_caught_pct.toFixed(1)}%</td>
+            <td class="mono">$${r.total_expected_cost_usd.toLocaleString()}</td>
+          </tr>
+        `).join('')}
+      </tbody>
+    </table>
+  `;
+
+  const scens = ['account_takeover', 'card_testing', 'mule_collusion', 'dispute_abuse'];
+  document.getElementById('bench-scenarios').innerHTML = scens.map(s => {
+    const h = b.scenario_recall.tabular_hgb[s].recall;
+    const g = b.scenario_recall.pytorch_graphsage[s].recall;
+    const e = b.scenario_recall.ensemble[s].recall;
+    return `
+      <div style="margin-bottom:10px;">
+        <div style="display:flex;justify-content:space-between;font-size:12px;">
+          <span class="mono">${s}</span>
+          <span class="tx-meta">HGB ${(h*100).toFixed(0)}% · GNN ${(g*100).toFixed(0)}% · Ens ${(e*100).toFixed(0)}%</span>
+        </div>
+        <div class="bar-wrap"><div class="bar" style="width:${(e*100).toFixed(0)}%"></div></div>
+      </div>
+    `;
+  }).join('');
+
+  const fr = b.fairness;
+  const ag = b.agent_and_rag;
+  const sf = b.safety;
+  const lat = b.latency_ms;
+  document.getElementById('bench-fairness').innerHTML = `
+    <table>
+      <thead><tr><th>Seller Segment</th><th>Rules FPR</th><th>Ensemble FPR</th></tr></thead>
+      <tbody>
+        ${['new_in_seller','established_in_seller','global_seller'].map(seg => `
+          <tr>
+            <td class="mono">${seg}</td>
+            <td class="mono">${(fr.sql_rules_baseline.segments[seg].fpr*100).toFixed(2)}%</td>
+            <td class="mono">${(fr.ensemble.segments[seg].fpr*100).toFixed(2)}%</td>
+          </tr>
+        `).join('')}
+      </tbody>
+    </table>
+    <div style="margin-top:10px;font-size:12px;color:var(--muted);">
+      Honest new IN sellers blocked after policy guard: <strong style="color:var(--ok)">${fr.honest_new_in_blocked_after_agent}/${fr.honest_new_in_sample_size}</strong><br/>
+      Policy GraphRAG Recall@3: <strong>${(ag.policy_rag_recall_at_3*100).toFixed(1)}%</strong> · Groundedness: <strong>${(ag.citation_groundedness*100).toFixed(1)}%</strong><br/>
+      Prompt-injection detection: <strong>${(sf.injection_detection_rate*100).toFixed(1)}%</strong> · PII masking: <strong>${(sf.pii_redaction_pass_rate*100).toFixed(1)}%</strong><br/>
+      Fast-path latency: p50 <strong>${lat.fast_path_p50.toFixed(2)} ms</strong> / p99 <strong>${lat.fast_path_p99.toFixed(2)} ms</strong> (SLA &lt; ${lat.fast_path_sla_target} ms)
+    </div>
+  `;
+}
+
+loadHealth().then(loadTransactions);
+</script>
+</body>
+</html>

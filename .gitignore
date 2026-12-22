@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.env
+data/payshield.db
+data/payshield.db-shm
+data/payshield.db-wal
+data/artifacts/
+*.pt
+*.joblib

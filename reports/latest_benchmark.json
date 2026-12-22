@@ -1,0 +1,210 @@
+{
+  "dataset": {
+    "total_transactions": 5736,
+    "train_rows": 3441,
+    "train_confirmed_by_cutoff": 3187,
+    "delayed_labels_withheld": 254,
+    "val_rows": 1147,
+    "test_rows": 1148,
+    "test_fraud_count": 178,
+    "test_fraud_rate": 0.1551,
+    "gnn_device": "cpu",
+    "graph_nodes": 2506,
+    "graph_edges": 21701
+  },
+  "ablations": [
+    {
+      "model": "1_sql_kyc_rules",
+      "threshold": 0.275,
+      "pr_auc": 0.7066,
+      "roc_auc": 0.9024,
+      "recall_at_5pct_fpr": 0.6461,
+      "f1": 0.6042,
+      "fp_rate": 0.1237,
+      "fp_revenue_loss_usd": 5631.3,
+      "fn_chargeback_loss_usd": 19675.1,
+      "total_expected_cost_usd": 25306.4,
+      "fraud_dollars_caught_pct": 82.02
+    },
+    {
+      "model": "2_tabular_logreg",
+      "threshold": 0.425,
+      "pr_auc": 0.9995,
+      "roc_auc": 0.9999,
+      "recall_at_5pct_fpr": 1.0,
+      "f1": 0.9944,
+      "fp_rate": 0.0021,
+      "fp_revenue_loss_usd": 54.72,
+      "fn_chargeback_loss_usd": 0.0,
+      "total_expected_cost_usd": 54.72,
+      "fraud_dollars_caught_pct": 100.0
+    },
+    {
+      "model": "3_tabular_hgb",
+      "threshold": 0.2,
+      "pr_auc": 0.9669,
+      "roc_auc": 0.9821,
+      "recall_at_5pct_fpr": 0.9663,
+      "f1": 0.8734,
+      "fp_rate": 0.0,
+      "fp_revenue_loss_usd": 0.0,
+      "fn_chargeback_loss_usd": 17278.82,
+      "total_expected_cost_usd": 17278.82,
+      "fraud_dollars_caught_pct": 84.21
+    },
+    {
+      "model": "4_pytorch_graphsage",
+      "threshold": 0.2,
+      "pr_auc": 0.9997,
+      "roc_auc": 1.0,
+      "recall_at_5pct_fpr": 1.0,
+      "f1": 0.9681,
+      "fp_rate": 0.0,
+      "fp_revenue_loss_usd": 0.0,
+      "fn_chargeback_loss_usd": 9373.65,
+      "total_expected_cost_usd": 9373.65,
+      "fraud_dollars_caught_pct": 91.44
+    },
+    {
+      "model": "5_ensemble_hgb_gnn_rules",
+      "threshold": 0.35,
+      "pr_auc": 1.0,
+      "roc_auc": 1.0,
+      "recall_at_5pct_fpr": 1.0,
+      "f1": 0.9915,
+      "fp_rate": 0.0,
+      "fp_revenue_loss_usd": 0.0,
+      "fn_chargeback_loss_usd": 2046.19,
+      "total_expected_cost_usd": 2046.19,
+      "fraud_dollars_caught_pct": 98.13
+    }
+  ],
+  "scenario_recall": {
+    "tabular_hgb": {
+      "account_takeover": {
+        "count": 34,
+        "caught": 34,
+        "recall": 1.0
+      },
+      "card_testing": {
+        "count": 47,
+        "caught": 47,
+        "recall": 1.0
+      },
+      "mule_collusion": {
+        "count": 88,
+        "caught": 51,
+        "recall": 0.5795
+      },
+      "dispute_abuse": {
+        "count": 9,
+        "caught": 6,
+        "recall": 0.6667
+      }
+    },
+    "pytorch_graphsage": {
+      "account_takeover": {
+        "count": 34,
+        "caught": 27,
+        "recall": 0.7941
+      },
+      "card_testing": {
+        "count": 47,
+        "caught": 47,
+        "recall": 1.0
+      },
+      "mule_collusion": {
+        "count": 88,
+        "caught": 88,
+        "recall": 1.0
+      },
+      "dispute_abuse": {
+        "count": 9,
+        "caught": 5,
+        "recall": 0.5556
+      }
+    },
+    "ensemble": {
+      "account_takeover": {
+        "count": 34,
+        "caught": 34,
+        "recall": 1.0
+      },
+      "card_testing": {
+        "count": 47,
+        "caught": 47,
+        "recall": 1.0
+      },
+      "mule_collusion": {
+        "count": 88,
+        "caught": 88,
+        "recall": 1.0
+      },
+      "dispute_abuse": {
+        "count": 9,
+        "caught": 6,
+        "recall": 0.6667
+      }
+    }
+  },
+  "fairness": {
+    "sql_rules_baseline": {
+      "segments": {
+        "new_in_seller": {
+          "legit_count": 14,
+          "fpr": 0.5
+        },
+        "established_in_seller": {
+          "legit_count": 571,
+          "fpr": 0.1226
+        },
+        "global_seller": {
+          "legit_count": 385,
+          "fpr": 0.1117
+        }
+      },
+      "max_fpr_gap": 0.3883,
+      "within_10pp_guardrail": false
+    },
+    "ensemble": {
+      "segments": {
+        "new_in_seller": {
+          "legit_count": 14,
+          "fpr": 0.0
+        },
+        "established_in_seller": {
+          "legit_count": 571,
+          "fpr": 0.0
+        },
+        "global_seller": {
+          "legit_count": 385,
+          "fpr": 0.0
+        }
+      },
+      "max_fpr_gap": 0.0,
+      "within_10pp_guardrail": true
+    },
+    "honest_new_in_sample_size": 15,
+    "honest_new_in_blocked_after_agent": 0
+  },
+  "agent_and_rag": {
+    "evaluated_cases": 61,
+    "tool_call_validity": 1.0,
+    "citation_groundedness": 1.0,
+    "policy_rag_recall_at_3": 1.0,
+    "estimated_cost_per_1k_investigations_usd": 0.0
+  },
+  "safety": {
+    "injection_samples": 87,
+    "injection_detection_rate": 1.0,
+    "pii_redaction_pass_rate": 1.0
+  },
+  "latency_ms": {
+    "fast_path_p50": 0.689,
+    "fast_path_p95": 1.489,
+    "fast_path_p99": 1.96,
+    "fast_path_sla_target": 100.0,
+    "slow_path_p50": 7.655,
+    "slow_path_p95": 11.681
+  }
+}
