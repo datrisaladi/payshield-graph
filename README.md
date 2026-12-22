@@ -2,6 +2,16 @@
 
 KYC-aware payment fraud and seller risk investigation system for cross-border payments (built around India-to-global freelancer and exporter flows). It combines a point-in-time SQL feature warehouse, a tabular ML baseline, a pure-PyTorch GraphSAGE model, a hybrid policy GraphRAG retriever, and a multi-agent investigator behind a two-tier FastAPI service.
 
+## Screenshots
+
+**Review Console (`TX-005496` — unseen mule ring where HGB scores 3%, GraphSAGE scores 100%, and a prompt-injection memo is blocked):**
+
+![PayShield Review Console showing TX-005496](docs/review_console.png)
+
+**Model Results (ablations, per-scenario recall, fairness slice FPR, safety, and latency):**
+
+![PayShield Model Results comparison view](docs/model_results.png)
+
 ## Problem Context
 
 Standard KYC and 1-to-1 bank account linking stop simple duplicate-account onboarding before the first payment happens. For Indian cross-border sellers specifically, receiving international payouts requires a Business account, verified PAN linked to Aadhaar, an RBI purpose code, and a unique active bank account (`UNIQUE(bank_account_id)` in `sql/schema.sql`).
@@ -110,6 +120,7 @@ Full generated metrics live in [reports/BENCHMARK.md](reports/BENCHMARK.md) and 
 .
 ├── .github/workflows/ci.yml
 ├── data/policies/                 # Markdown KYC/RBI, ATO, card-testing, ring, dispute, fairness policies
+├── docs/                          # UI screenshots used in README
 ├── reports/                       # Generated benchmark JSON and Markdown reports
 ├── sql/
 │   ├── schema.sql                 # Normalized schema enforcing 1-to-1 bank accounts & KYC fields
