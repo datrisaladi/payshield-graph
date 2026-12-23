@@ -1,11 +1,13 @@
-# Policy POL-RING-04: Collusive Seller and Mule Network Risk
+# Policy POL-RING-04: Linked seller ring
 
-- Scope: Seller accounts that individually passed KYC and hold unique 1-to-1 bank accounts.
-- Context: Distinct bank accounts do not guarantee independent operation. Shared devices, shared IP subnets, synchronized payout spikes, and recycled high-risk buyer clusters reveal coordinated mule or bust-out rings.
-- High-risk signals:
-  - Two or more KYC-verified sellers share an operator device fingerprint or high-risk IP subnet.
-  - Seller's 24-hour inbound volume spikes >= 4x their 30-day daily average without prior invoice history.
-  - Connected 2-hop neighborhood contains confirmed prior chargebacks across multiple distinct entities.
-- Action:
-  - Strong multi-hop graph linkage plus payout spike: `HOLD_REVIEW` (place temporary payout reserve pending manual analyst review with graph evidence attached).
-  - Reserve `BLOCK` for cases where graph ring evidence overlaps with confirmed stolen-card activity or severe repeat chargeback history.
+- Scope: Collusive sellers in a mule network who each passed KYC with distinct bank accounts but appear to be run by the same people.
+- Signal `seller_ring`: distinct sellers share an operator device or IP, and at least two different buyers used it. One customer buying from many sellers is not a ring.
+- Signal `repeat_chargebacks`: buyers have already won back several past payments made to this seller.
+- Limit `ring_sellers`: `2`. Fewest sellers on one device or IP that count as a ring.
+- Limit `seller_chargebacks`: `3`. Fewest past chargebacks that count as repeated.
+
+## Rules
+
+- When `seller_ring`: `HOLD_REVIEW`. Pause the payout and check whether the linked sellers are really separate businesses.
+- When `seller_ring and card_testing`: `BLOCK`. Stop the payment. The linked sellers are also receiving a card that looks stolen.
+- When `seller_ring and repeat_chargebacks`: `BLOCK`. Stop the payment. The linked seller already has repeated chargebacks.

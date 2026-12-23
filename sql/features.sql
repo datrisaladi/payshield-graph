@@ -118,4 +118,5 @@ JOIN buyers b ON b.buyer_id = t.buyer_id
 JOIN cards c ON c.card_id = t.card_id
 JOIN devices d ON d.device_id = t.device_id
 JOIN ips ip ON ip.ip_id = t.ip_id
+WHERE t.ts >= :min_ts
 ORDER BY t.ts ASC, t.tx_id ASC;

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import networkx as nx
 
-from payshield.agents import PaymentRiskInvestigator, decide_action
+from payshield.agents import PaymentRiskInvestigator
+from payshield.policy_engine import decide_action
 from payshield.rag import HybridPolicyRetriever
 
 
@@ -35,8 +36,7 @@ def test_new_india_freelancer_not_blocked_when_clean() -> None:
         "device_is_emulator": 0,
     }
     graph_ev = {"shared_device_sellers": ["SEL-001"], "shared_ip_sellers": ["SEL-001"], "confirmed_cb_links": 0}
-    decision, _ = decide_action(0.45, row, graph_ev, injection_detected=False)
-    assert decision == "APPROVE"
+    assert decide_action(0.45, row, graph_ev, injection_detected=False).action == "APPROVE"
 
 
 def test_investigator_produces_grounded_memo_and_blocks_injection() -> None:

@@ -4,13 +4,13 @@ KYC-aware payment fraud and seller risk investigation system for cross-border pa
 
 ## Screenshots
 
-**Review Console (`TX-005496` — unseen mule ring where HGB scores 3%, GraphSAGE scores 100%, and a prompt-injection memo is blocked):**
+**A payment on hold (the decision, the reason, and what to do next):**
 
-![PayShield Review Console showing TX-005496](docs/review_console.png)
+![A payment held because three sellers share one device](docs/review_console.png)
 
-**Model Results (ablations, per-scenario recall, fairness slice FPR, safety, and latency):**
+**How well it works:**
 
-![PayShield Model Results comparison view](docs/model_results.png)
+![Test results page](docs/model_results.png)
 
 ## Problem Context
 
@@ -46,10 +46,13 @@ flowchart LR
 
 ## Key Design Choices
 
+- **Policy files are the only rulebook (`data/policies/*.md`, `src/payshield/policy_engine.py`):** every rule and limit is written once, in the policy files, for example ``When `seller_ring`: `HOLD_REVIEW`.`` The program reads them at startup, applies every matching rule, and keeps the strictest action, so the policies and the decisions cannot disagree. A typo in a policy file stops the program with a clear error.
 - **Point-in-time SQL features (`sql/features.sql`):** velocity windows, probe-charge counts, volume spike ratios, and dispute history strictly join `p.ts < t.ts` and `dsp.resolved_ts < t.ts` to prevent future leakage.
 - **Chronological split with delayed chargebacks:** training uses the earliest 60% of transactions and withholds labels whose `label_confirm_ts` falls after the train cutoff (`254` delayed labels withheld in the default run). No pre-split SMOTE is used; both HGB and GraphSAGE use class weighting.
 - **Pure-PyTorch GraphSAGE (`src/payshield/models/gnn_model.py`):** directed causal edges (`earlier_tx -> current_tx`) link transactions sharing sellers, buyers, devices, IPs, or cards. Weighted message passing runs without PyTorch Geometric binary dependencies.
-- **Hybrid GraphRAG (`src/payshield/rag.py`):** converts SQL flags, 2-hop subgraph evidence, and reason codes into a retrieval query scored with TF-IDF cosine similarity plus lexical overlap (optional `sentence-transformers` mode via `PAYSHIELD_USE_HF_EMBEDDINGS=1`).
+- **Hybrid GraphRAG (`src/payshield/rag.py`):** finds related policy text as background reading for the reviewer. It does not affect the decision; the cited policies are the ones whose rules decided it. SQL flags, 2-hop subgraph evidence, and reason codes become a retrieval query scored with TF-IDF cosine similarity plus lexical overlap (optional `sentence-transformers` mode via `PAYSHIELD_USE_HF_EMBEDDINGS=1`).
+- **Time-safe investigation graph (`src/payshield/graph_builder.py`):** graph evidence only includes links and confirmed chargebacks known when the payment arrived. A device or IP counts as shared between sellers only when at least two different buyers used it, so one customer buying from many sellers is not treated as a ring.
+- **Check a new payment (`src/payshield/simulate.py`):** `POST /api/simulate` and the dashboard's "Check a payment" page score a payment you type in with the same features, models, and agents. It runs on an in-memory copy of the database, so nothing is saved.
 - **Offline-first LLM layer (`src/payshield/llm_client.py`):** defaults to deterministic grounded synthesis so evaluation and tests run reproducibly with no API key. Supports Ollama, Groq, or any OpenAI-compatible endpoint via `.env`.
 - **Shadow mode and guardrails:** `/api/investigate/{tx_id}?shadow=true` logs decisions passively without blocking. `src/payshield/safety.py` masks emails, phones, PAN tokens, card digits, and full IPv4 addresses and strips instruction-override payloads inside untrusted payment memos.
 
@@ -77,6 +80,17 @@ Expected cost combines `0.08 * amount` for false positives (lost fee and custome
 | `dispute_abuse` | 9 | 0.6667 | 0.5556 | 0.6667 |
 
 Tabular HGB catches pointwise anomalies (ATO and card testing) cleanly but misses 42% of unseen `mule_collusion` transactions where sellers use regular non-VPN IPs and distinct bank accounts. GraphSAGE picks up those shared-device and shared-IP ring connections (`1.0000` recall), while the ensemble retains ATO recall and brings expected cost down to `$2,046.19`.
+
+### Final Decisions on the Test Payments
+
+These include the policy rules, not only the risk scores. The two payments with incomplete seller documents were held, as intended, and are left out.
+
+| Payments | Approve | Verify | Hold | Block |
+| --- | ---: | ---: | ---: | ---: |
+| Fraud (`178`) | 0 | 38 | 90 | 50 |
+| Honest (`968`) | 965 | 3 | 0 | 0 |
+
+The policy rules were refined while looking at these same synthetic payments, so treat this table as a check of the rules, not as an independent accuracy estimate.
 
 ### Fairness, Agent Evaluation, Safety, and Latency
 
@@ -119,7 +133,7 @@ Full generated metrics live in [reports/BENCHMARK.md](reports/BENCHMARK.md) and 
 ```text
 .
 ├── .github/workflows/ci.yml
-├── data/policies/                 # Markdown KYC/RBI, ATO, card-testing, ring, dispute, fairness policies
+├── data/policies/                 # The rulebook: every decision rule and limit
 ├── docs/                          # UI screenshots used in README
 ├── reports/                       # Generated benchmark JSON and Markdown reports
 ├── sql/
@@ -139,6 +153,9 @@ Full generated metrics live in [reports/BENCHMARK.md](reports/BENCHMARK.md) and 
 │   ├── llm_client.py              # Offline default + Ollama / Groq / OpenAI adapters
 │   ├── agents.py                  # Multi-agent investigator + audit logging
 │   ├── pipeline.py                # Shared train/load runtime helper
+│   ├── policy_engine.py           # Reads data/policies/*.md and decides the action
+│   ├── simulate.py                # Scores a user-entered payment without saving it
+│   ├── what_if.py                 # Finds which changes would lead to approval (API only)
 │   ├── api.py                     # FastAPI endpoints
 │   ├── cli.py                     # CLI entry point
 │   └── static/index.html          # Investigation & benchmark dashboard

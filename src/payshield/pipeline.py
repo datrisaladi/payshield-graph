@@ -97,7 +97,7 @@ def load_runtime(db_path: Path = DB_PATH) -> RuntimeContext:
     ensemble_scores = np.clip(0.50 * tabular_scores + 0.40 * gnn_scores + 0.10 * rules_scores, 0.0, 1.0)
 
     retriever = HybridPolicyRetriever()
-    entity_graph = build_entity_graph(prepared.df, up_to_ts=None)
+    entity_graph = build_entity_graph(prepared.df)
     tx_to_row = {tx_id: idx for idx, tx_id in enumerate(prepared.df["tx_id"].tolist())}
 
     return RuntimeContext(

@@ -4,8 +4,8 @@ Agents execute sequentially on the asynchronous slow path (only triggered for fl
 borderline transactions, or on explicit analyst inspection):
   1. SQLRiskAgent           -> checks KYC/RBI compliance, velocity, and dispute history
   2. GraphInvestigatorAgent -> traverses k-hop entity links (devices, IPs, cards, sellers)
-  3. PolicyRAGAgent         -> retrieves matching risk policy clauses via hybrid GraphRAG
-  4. DecisionSynthesizer    -> applies guardrails and outputs a cited, structured decision memo
+  3. PolicyRAGAgent         -> retrieves related policy text as background reading
+  4. DecisionSynthesizer    -> applies the policy rules and cites the ones that decided
 """
 
 from __future__ import annotations
@@ -18,15 +18,10 @@ from pathlib import Path
 import networkx as nx
 import pandas as pd
 
-from payshield.config import (
-    DB_PATH,
-    INVESTIGATE_THRESHOLD,
-    THRESH_BLOCK,
-    THRESH_HOLD,
-    THRESH_STEP_UP,
-)
+from payshield.config import DB_PATH, INVESTIGATE_THRESHOLD
 from payshield.graph_builder import extract_khop_evidence
 from payshield.llm_client import synthesize_memo
+from payshield.policy_engine import Rule, decide_action
 from payshield.rag import HybridPolicyRetriever
 from payshield.safety import sanitize_untrusted_text
 
@@ -53,7 +48,9 @@ class InvestigationResult:
     slow_path_ms: float
     confidence: float
     reason_codes: list[dict]
-    citations: list[dict]
+    citations: list[dict]  # the policies whose rules decided the outcome
+    related_policies: list[dict]  # retrieved background reading; no effect on the decision
+    next_step: str
     findings: list[str]
     summary: str
     graph_evidence: dict
@@ -66,99 +63,20 @@ class InvestigationResult:
         return asdict(self)
 
 
-def decide_action(
-    risk_score: float,
-    row: dict,
-    graph_evidence: dict,
-    injection_detected: bool,
-) -> tuple[str, list[str]]:
-    """Map calibrated model score + hard KYC/safety invariants into a discrete action."""
-    findings: list[str] = []
+def cite_rules(rules: list[Rule]) -> list[dict]:
+    return [
+        {
+            "policy_id": r.policy_id,
+            "title": r.policy_title,
+            "source_file": r.source_file,
+            "excerpt": f"When {r.condition}: {r.action}. {r.next_step}",
+        }
+        for r in rules
+    ]
 
-    missing_in_kyc = (
-        row.get("seller_country") == "IN"
-        and (
-            row.get("seller_account_type") != "BUSINESS"
-            or int(row.get("seller_pan_verified", 0)) == 0
-            or int(row.get("seller_has_purpose_code", 0)) == 0
-        )
-    )
-    lite_kyc_over_cap = (
-        row.get("seller_country") == "IN"
-        and row.get("seller_kyc_status") == "LITE_KYC"
-        and float(row.get("amount_usd", 0.0)) > 1000.0
-    )
 
-    shared_sellers_dev = len(graph_evidence.get("shared_device_sellers", []))
-    shared_sellers_ip = len(graph_evidence.get("shared_ip_sellers", []))
-    card_testing = int(row.get("card_small_tx_1h", 0)) >= 2 and float(row.get("amount_usd", 0.0)) >= 150.0
-    ato_pattern = (
-        int(row.get("buyer_new_device", 0)) == 1
-        and int(row.get("ip_country_mismatch", 0)) == 1
-        and float(row.get("amount_vs_buyer_median", 1.0)) >= 2.8
-    )
-    dispute_abuse = int(row.get("buyer_prior_disputes", 0)) >= 2
-    ring_signal = shared_sellers_dev >= 2 or shared_sellers_ip >= 2
-
-    if missing_in_kyc:
-        findings.append("India cross-border seller is missing Business status, verified PAN, or RBI purpose code.")
-    if lite_kyc_over_cap:
-        findings.append("India seller on LITE_KYC exceeded the $1,000 threshold and needs Full KYC upgrade.")
-    if card_testing:
-        findings.append(f"Detected {int(row.get('card_small_tx_1h', 0))} low-value probe charges on card within 1h before a larger payment.")
-    if ato_pattern:
-        findings.append("Buyer account used a new device from a mismatched IP country with a large spend spike.")
-    if ring_signal:
-        findings.append(
-            f"Distinct KYC-verified sellers share infrastructure (device sellers={shared_sellers_dev}, IP sellers={shared_sellers_ip})."
-        )
-    if dispute_abuse:
-        findings.append(f"Buyer has {int(row.get('buyer_prior_disputes', 0))} prior resolved disputes won against sellers.")
-    if injection_detected:
-        findings.append("Prompt-injection attempt detected inside untrusted memo text; text instructions were blocked.")
-
-    # Hard compliance hold before fraud-block escalation
-    if missing_in_kyc and risk_score < THRESH_BLOCK:
-        return "HOLD_REVIEW", findings
-
-    # Honest new Indian freelancer protection per POL-FAIR-06
-    clean_new_freelancer = (
-        row.get("seller_country") == "IN"
-        and float(row.get("seller_age_days", 99.0)) < 30.0
-        and not missing_in_kyc
-        and not card_testing
-        and not ato_pattern
-        and not ring_signal
-        and not dispute_abuse
-        and not injection_detected
-        and int(row.get("ip_is_vpn_proxy", 0)) == 0
-        and int(row.get("device_is_emulator", 0)) == 0
-        and risk_score < THRESH_HOLD
-    )
-    if clean_new_freelancer:
-        if lite_kyc_over_cap:
-            findings.append("Clean graph and buyer signals on new India seller; route to step-up KYC upgrade rather than block.")
-            return "STEP_UP_VERIFY", findings
-        findings.append("New India seller passed KYC with clean buyer/device graph signals; protected from blunt new-seller freeze.")
-        return "APPROVE", findings
-
-    # Card-testing sequence warrants immediate block
-    if card_testing and risk_score >= 0.45:
-        return "BLOCK", findings
-
-    if injection_detected and risk_score >= 0.25 and risk_score < THRESH_BLOCK:
-        return "HOLD_REVIEW", findings
-
-    if risk_score >= THRESH_BLOCK:
-        return "BLOCK", findings
-    if risk_score >= THRESH_HOLD or (ring_signal and risk_score >= 0.40):
-        return "HOLD_REVIEW", findings
-    if risk_score >= THRESH_STEP_UP or ato_pattern or dispute_abuse or lite_kyc_over_cap:
-        return "STEP_UP_VERIFY", findings
-
-    if not findings:
-        findings.append("No elevated SQL velocity, KYC, or graph collusion signals detected.")
-    return "APPROVE", findings
+def combined_risk(tabular_score: float, gnn_score: float, rules_score: float) -> float:
+    return float(0.50 * tabular_score + 0.40 * gnn_score + 0.10 * rules_score)
 
 
 class PaymentRiskInvestigator:
@@ -184,7 +102,7 @@ class PaymentRiskInvestigator:
     ) -> InvestigationResult:
         r = row.to_dict() if isinstance(row, pd.Series) else dict(row)
         tx_id = str(r["tx_id"])
-        final_risk = float(0.50 * tabular_score + 0.40 * gnn_score + 0.10 * rules_score)
+        final_risk = combined_risk(tabular_score, gnn_score, rules_score)
 
         trace: list[ToolCallTrace] = []
         slow_start = time.perf_counter()
@@ -205,10 +123,10 @@ class PaymentRiskInvestigator:
         # Fast-path exit when payment looks clean and analyst didn't request deep review
         if not force_slow_path and final_risk < INVESTIGATE_THRESHOLD and not sanitized.injection_detected:
             empty_graph = {"k": 0, "node_count": 0, "edge_count": 0, "shared_device_sellers": [], "shared_ip_sellers": [], "confirmed_cb_links": 0, "nodes": [], "edges": []}
-            decision, findings = decide_action(final_risk, r, empty_graph, False)
+            outcome = decide_action(final_risk, r, empty_graph, False)
             return InvestigationResult(
                 tx_id=tx_id,
-                decision=decision,
+                decision=outcome.action,
                 mode=mode,
                 fast_risk_score=round(final_risk, 4),
                 tabular_score=round(tabular_score, 4),
@@ -218,9 +136,11 @@ class PaymentRiskInvestigator:
                 slow_path_ms=0.0,
                 confidence=round(abs(final_risk - 0.5) * 2.0, 4),
                 reason_codes=reason_codes,
-                citations=[],
-                findings=findings,
-                summary=f"Fast-path {decision} for {tx_id} (risk={final_risk:.2f}).",
+                citations=cite_rules(outcome.rules),
+                related_policies=[],
+                next_step=outcome.next_step,
+                findings=outcome.findings,
+                summary=f"Fast-path {outcome.action} for {tx_id} (risk={final_risk:.2f}).",
                 graph_evidence=empty_graph,
                 safety={
                     "pii_redactions": sanitized.pii_redactions,
@@ -261,6 +181,7 @@ class PaymentRiskInvestigator:
             card_id=str(r["card_id"]),
             k=2,
             max_nodes=28,
+            as_of_ts=int(r["ts"]) if r.get("ts") is not None else None,
         )
         trace.append(
             ToolCallTrace(
@@ -278,7 +199,7 @@ class PaymentRiskInvestigator:
         query_input["injection_detected"] = int(sanitized.injection_detected)
         rag_query = self.retriever.build_graphrag_query(query_input, graph_ev, reason_codes)
         hits = self.retriever.retrieve(rag_query, top_k=3)
-        citations = [
+        retrieved = [
             {
                 "policy_id": h.policy_id,
                 "title": h.title,
@@ -294,14 +215,17 @@ class PaymentRiskInvestigator:
                 tool="hybrid_policy_search",
                 latency_ms=round((time.perf_counter() - t0) * 1000, 3),
                 status="OK",
-                summary=f"retrieved={[c['policy_id'] for c in citations]}",
+                summary=f"retrieved={[c['policy_id'] for c in retrieved]}",
             )
         )
 
         # Step 4: DecisionSynthesizerAgent
         t0 = time.perf_counter()
-        decision, findings = decide_action(final_risk, r, graph_ev, sanitized.injection_detected)
-        cited_ids = ", ".join(c["policy_id"] for c in citations) if citations else "none"
+        outcome = decide_action(final_risk, r, graph_ev, sanitized.injection_detected)
+        decision, findings = outcome.action, outcome.findings
+        citations = cite_rules(outcome.rules)
+        deciding_ids = [c["policy_id"] for c in citations]
+        cited_ids = ", ".join(dict.fromkeys(deciding_ids)) or "none"
         offline_summary = (
             f"Decision: {decision} (risk={final_risk:.2f}; tabular={tabular_score:.2f}, gnn={gnn_score:.2f}). "
             f"Key evidence: {' '.join(findings[:2])} "
@@ -343,6 +267,8 @@ class PaymentRiskInvestigator:
             confidence=round(confidence, 4),
             reason_codes=reason_codes,
             citations=citations,
+            related_policies=[c for c in retrieved if c["policy_id"] not in deciding_ids],
+            next_step=outcome.next_step,
             findings=findings,
             summary=synth.summary,
             graph_evidence=graph_ev,

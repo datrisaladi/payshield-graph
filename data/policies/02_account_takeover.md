@@ -1,11 +1,11 @@
-# Policy POL-ATO-02: Account Takeover (ATO) Controls
+# Policy POL-ATO-02: Account takeover
 
-- Scope: Existing buyer accounts with prior verified payment history.
-- High-risk signals:
-  - Transaction originates from a device fingerprint never previously seen on the buyer account (`buyer_new_device = 1`).
-  - IP country differs from the buyer's home country (`ip_country_mismatch = 1`).
-  - Payment amount exceeds 3x the buyer's historical median (`amount_vs_buyer_median >= 3.0`) or exceeds $800 on a new device.
-  - Rapid session change within 15 minutes of a previous login from another region.
-- Action:
-  - New device + country mismatch + large amount jump: `STEP_UP_VERIFY` (confirm via authenticator/SMS before payout release) when seller graph risk is low, or `HOLD_REVIEW` when seller graph risk is elevated.
-  - Never penalize a buyer purely for international travel when device fingerprint is known and amount matches normal history.
+- Scope: Existing buyer accounts that someone else may be using.
+- Signal `account_takeover`: all three are true. The buyer is on a new device never seen on the account, the IP country differs from the buyer's home country, and there is a large amount jump over their usual spending.
+- Limit `takeover_amount_multiple`: `3`. How many times the buyer's usual amount counts as a large jump.
+- Travel: a different country alone never triggers this policy, so buyers are not penalized for travelling.
+
+## Rules
+
+- When `account_takeover and not seller_ring`: `STEP_UP_VERIFY`. Ask the buyer to confirm the payment by SMS or app before releasing the money.
+- When `account_takeover and seller_ring`: `HOLD_REVIEW`. Confirm with the buyer and check the linked sellers before releasing the money.

@@ -25,11 +25,6 @@ VAL_FRAC = 0.20
 FALSE_POSITIVE_REVENUE_FRACTION = 0.08  # fee + churn cost of wrongly blocking an honest payment
 FALSE_NEGATIVE_CHARGEBACK_MULTIPLIER = 1.15  # principal + dispute network fee
 
-# Decision thresholds on calibrated ensemble risk score [0, 1]
-THRESH_STEP_UP = 0.38
-THRESH_HOLD = 0.60
-THRESH_BLOCK = 0.82
-
 # Flag threshold separating fast-path auto-approval from slow-path agent investigation
 INVESTIGATE_THRESHOLD = 0.35
 

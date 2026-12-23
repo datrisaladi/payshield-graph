@@ -28,9 +28,14 @@ class SplitBundle:
 def load_sql_features(db_path: Path = DB_PATH) -> pd.DataFrame:
     if not db_path.exists():
         raise FileNotFoundError(f"Database not found at {db_path}. Run `payshield generate` first.")
-    query = FEATURES_SQL.read_text(encoding="utf-8")
     with sqlite3.connect(str(db_path)) as conn:
-        df = pd.read_sql_query(query, conn)
+        return query_features(conn)
+
+
+def query_features(conn: sqlite3.Connection, min_ts: int = 0) -> pd.DataFrame:
+    """Build model features for payments at or after `min_ts` (history before it is still used)."""
+    query = FEATURES_SQL.read_text(encoding="utf-8")
+    df = pd.read_sql_query(query, conn, params={"min_ts": int(min_ts)})
 
     # Derived numeric features computed strictly from point-in-time SQL columns
     df["log_amount"] = np.log1p(df["amount_usd"].clip(lower=0.0))

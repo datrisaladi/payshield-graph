@@ -1,9 +1,12 @@
-# Policy POL-DISP-05: Dispute and Chargeback Abuse
+# Policy POL-DISP-05: Refund claim abuse
 
-- Scope: Transactions involving buyers with prior Item Not Received (INR) or unauthorized-charge claims, and seller delivery records.
-- High-risk signals:
-  - Buyer historical dispute rate >= 0.25 with at least 2 confirmed or open disputes.
-  - Repeating pattern of digital-goods delivery followed by INR claims within 7 days.
-- Action:
-  - Route high-dispute-rate buyers to `STEP_UP_VERIFY` or `HOLD_REVIEW` with explicit proof-of-delivery capture to protect legitimate sellers from friendly-fraud losses.
-  - Never auto-suspend a compliant seller solely because one buyer has a repeat-dispute history.
+- Scope: Buyers who repeatedly claim an item was not received to get their money back (dispute abuse, friendly fraud). One or two genuine claims among many purchases are normal.
+- Signal `dispute_abuse`: the buyer won several past refund claims, and they make up a large share of the buyer's purchases.
+- Limit `won_claims`: `2`. Fewest won refund claims that count as repeated.
+- Limit `won_claims_share`: `0.25`. Smallest share of past purchases that must have ended in a won claim.
+- Seller protection: a seller is never penalized because one buyer often disputes.
+
+## Rules
+
+- When `dispute_abuse and risk < 60%`: `STEP_UP_VERIFY`. Ask the seller to keep proof of delivery before the payment goes ahead.
+- When `dispute_abuse and risk >= 60%`: `HOLD_REVIEW`. Pause the payment until the seller provides proof of delivery.

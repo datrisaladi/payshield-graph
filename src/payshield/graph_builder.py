@@ -119,12 +119,15 @@ def compute_point_in_time_graph_features(df: pd.DataFrame) -> tuple[pd.DataFrame
     return pd.DataFrame(out, columns=GRAPH_FEATURES, index=df.index), edge_lists
 
 
-def build_entity_graph(df: pd.DataFrame, up_to_ts: int | None = None) -> nx.Graph:
-    """Build heterogeneous NetworkX entity graph linking transactions to accounts/assets."""
-    sub = df if up_to_ts is None else df[df["ts"] <= up_to_ts]
+def build_entity_graph(df: pd.DataFrame) -> nx.Graph:
+    """Build heterogeneous NetworkX entity graph linking transactions to accounts/assets.
+
+    Every edge stores its timestamped events so `extract_khop_evidence(as_of_ts=...)` can show
+    only what was known when a payment arrived.
+    """
     G = nx.Graph()
 
-    for row in sub.itertuples(index=False):
+    for row in df.itertuples(index=False):
         s_node = f"seller:{row.seller_id}"
         b_node = f"buyer:{row.buyer_id}"
         d_node = f"device:{row.device_id}"
@@ -137,12 +140,9 @@ def build_entity_graph(df: pd.DataFrame, up_to_ts: int | None = None) -> nx.Grap
         G.add_node(ip_node, node_type="ip", label=row.ip_id, vpn=int(row.ip_is_vpn_proxy))
         G.add_node(c_node, node_type="card", label=row.card_id)
 
-        tx_meta = {
-            "tx_id": row.tx_id,
-            "ts": int(row.ts),
-            "amount_usd": float(row.amount_usd),
-            "confirmed_cb": int(row.is_fraud) if (up_to_ts is not None and pd.notna(row.label_confirm_ts) and int(row.label_confirm_ts) < up_to_ts) else 0,
-        }
+        # (payment time, time its fraud was confirmed or None)
+        confirmed_ts = int(row.label_confirm_ts) if int(row.is_fraud) == 1 and pd.notna(row.label_confirm_ts) else None
+        event = (int(row.ts), confirmed_ts)
 
         for u, v, rel in [
             (b_node, s_node, "PAID"),
@@ -154,16 +154,67 @@ def build_entity_graph(df: pd.DataFrame, up_to_ts: int | None = None) -> nx.Grap
             (c_node, s_node, "PAID_WITH"),
         ]:
             if G.has_edge(u, v):
-                G[u][v]["weight"] += 1
-                G[u][v]["confirmed_cb"] += tx_meta["confirmed_cb"]
+                G[u][v]["events"].append(event)
             else:
-                G.add_edge(u, v, relation=rel, weight=1, confirmed_cb=tx_meta["confirmed_cb"])
+                G.add_edge(u, v, relation=rel, events=[event])
 
     return G
 
 
-def extract_khop_evidence(G: nx.Graph, seller_id: str, buyer_id: str, device_id: str, ip_id: str, card_id: str, k: int = 2, max_nodes: int = 32) -> dict:
-    """Extract a bounded k-hop ego subgraph and human-readable ring signals for GraphRAG/UI."""
+def _edge_counts(data: dict, as_of_ts: int | None) -> tuple[int, int]:
+    """Return (payments, confirmed frauds) on an edge as known at `as_of_ts` (None = everything)."""
+    events = data.get("events")
+    if events is None:
+        return int(data.get("weight", 1)), int(data.get("confirmed_cb", 0))
+    if as_of_ts is None:
+        return len(events), sum(1 for _, confirmed in events if confirmed is not None)
+    return (
+        sum(1 for ts, _ in events if ts <= as_of_ts),
+        sum(1 for _, confirmed in events if confirmed is not None and confirmed < as_of_ts),
+    )
+
+
+def _visible_neighbors(G: nx.Graph, node: str, as_of_ts: int | None) -> list[str]:
+    return [n for n in G.neighbors(node) if _edge_counts(G[node][n], as_of_ts)[0] > 0]
+
+
+def shared_seller_evidence(G: nx.Graph, device_id: str, ip_id: str, as_of_ts: int | None = None) -> dict[str, list[str]]:
+    """Find sellers tied together by this device or IP.
+
+    One buyer paying many sellers from their own device is ordinary shopping, so the device or IP
+    must also have been used by at least two different buyers.
+    """
+
+    def sellers_sharing(asset_node: str) -> list[str]:
+        if asset_node not in G:
+            return []
+        linked = _visible_neighbors(G, asset_node, as_of_ts)
+        buyer_count = sum(1 for n in linked if G.nodes[n].get("node_type") == "buyer")
+        if buyer_count < 2:
+            return []
+        return sorted(n.split(":", 1)[1] for n in linked if G.nodes[n].get("node_type") == "seller")
+
+    return {
+        "shared_device_sellers": sellers_sharing(f"device:{device_id}"),
+        "shared_ip_sellers": sellers_sharing(f"ip:{ip_id}"),
+    }
+
+
+def extract_khop_evidence(
+    G: nx.Graph,
+    seller_id: str,
+    buyer_id: str,
+    device_id: str,
+    ip_id: str,
+    card_id: str,
+    k: int = 2,
+    max_nodes: int = 32,
+    as_of_ts: int | None = None,
+) -> dict:
+    """Extract a bounded k-hop ego subgraph and human-readable ring signals for GraphRAG/UI.
+
+    Pass the payment's own timestamp as `as_of_ts` to hide links and chargebacks from its future.
+    """
     seeds = [
         f"seller:{seller_id}",
         f"buyer:{buyer_id}",
@@ -178,7 +229,7 @@ def extract_khop_evidence(G: nx.Graph, seller_id: str, buyer_id: str, device_id:
         for node in frontier:
             if node not in visited:
                 visited.add(node)
-                for nbr in G.neighbors(node):
+                for nbr in _visible_neighbors(G, node, as_of_ts):
                     if nbr not in visited and len(visited) + len(nxt) < max_nodes:
                         nxt.add(nbr)
         frontier = nxt
@@ -187,24 +238,20 @@ def extract_khop_evidence(G: nx.Graph, seller_id: str, buyer_id: str, device_id:
     visited.update(n for n in frontier if len(visited) < max_nodes)
 
     sub = G.subgraph(visited)
+    sub_edges = []
+    for u, v, d in sub.edges(data=True):
+        weight, confirmed_cb = _edge_counts(d, as_of_ts)
+        if weight > 0:
+            sub_edges.append((u, v, d.get("relation", "LINK"), weight, confirmed_cb))
     linked_sellers = sorted(n.split(":", 1)[1] for n in sub.nodes if G.nodes[n].get("node_type") == "seller")
     linked_buyers = sorted(n.split(":", 1)[1] for n in sub.nodes if G.nodes[n].get("node_type") == "buyer")
     linked_cards = sorted(n.split(":", 1)[1] for n in sub.nodes if G.nodes[n].get("node_type") == "card")
-    confirmed_cb_edges = sum(int(d.get("confirmed_cb", 0)) for _, _, d in sub.edges(data=True))
+    confirmed_cb_edges = sum(cb for *_, cb in sub_edges)
 
     emulator_devices = [n.split(":", 1)[1] for n in sub.nodes if G.nodes[n].get("node_type") == "device" and G.nodes[n].get("emulator") == 1]
     vpn_ips = [n.split(":", 1)[1] for n in sub.nodes if G.nodes[n].get("node_type") == "ip" and G.nodes[n].get("vpn") == 1]
 
-    # Check direct shared operator asset between multiple sellers
-    shared_device_sellers: list[str] = []
-    d_node = f"device:{device_id}"
-    if d_node in G:
-        shared_device_sellers = sorted(n.split(":", 1)[1] for n in G.neighbors(d_node) if G.nodes[n].get("node_type") == "seller")
-
-    shared_ip_sellers: list[str] = []
-    ip_node = f"ip:{ip_id}"
-    if ip_node in G:
-        shared_ip_sellers = sorted(n.split(":", 1)[1] for n in G.neighbors(ip_node) if G.nodes[n].get("node_type") == "seller")
+    shared = shared_seller_evidence(G, device_id, ip_id, as_of_ts)
 
     nodes_payload = [
         {
@@ -220,11 +267,11 @@ def extract_khop_evidence(G: nx.Graph, seller_id: str, buyer_id: str, device_id:
         {
             "source": u,
             "target": v,
-            "relation": d.get("relation", "LINK"),
-            "weight": int(d.get("weight", 1)),
-            "confirmed_cb": int(d.get("confirmed_cb", 0)),
+            "relation": relation,
+            "weight": weight,
+            "confirmed_cb": confirmed_cb,
         }
-        for u, v, d in sub.edges(data=True)
+        for u, v, relation, weight, confirmed_cb in sub_edges
     ]
 
     return {
@@ -234,8 +281,7 @@ def extract_khop_evidence(G: nx.Graph, seller_id: str, buyer_id: str, device_id:
         "linked_sellers": linked_sellers,
         "linked_buyers": linked_buyers,
         "linked_cards": linked_cards,
-        "shared_device_sellers": shared_device_sellers,
-        "shared_ip_sellers": shared_ip_sellers,
+        **shared,
         "emulator_devices": emulator_devices,
         "vpn_ips": vpn_ips,
         "confirmed_cb_links": confirmed_cb_edges,
